@@ -1,7 +1,5 @@
-/* Shared visual system for the existing screens and layout variants. */
-:root,
-:root[data-design="notebook"],
-:root[data-design="regions"] {
+/* Shared visual system for the default layout; notebook and regions keep their palette tokens. */
+:root {
   color-scheme: light;
   font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --ink: #151619;
@@ -135,8 +133,8 @@ form { gap: 13px; }
 .story-article { background: var(--surface); border: 0; border-radius: 30px; padding: 0 20px 22px; overflow: hidden; gap: 18px; }
 .story-masthead { padding: 5px 0 0; border: 0; }
 .story-masthead h2 { font-size: clamp(1.65rem, 5.9cqw, 2.5rem); font-weight: 650; color: var(--ink); letter-spacing: -.04em; line-height: 1.4; text-wrap: initial; white-space: normal; }
-.story-cover { order: -1; margin-inline: -20px; }
-.story-cover img { max-height: min(540px, 48svh); width: 100%; background: #141414; }
+.story-cover { order: -1; margin-inline: -20px; position: relative; }
+.story-cover img { aspect-ratio: 4 / 3; max-height: min(500px, 46svh); width: 100%; object-fit: cover; background: var(--wash); }
 .story-figure figcaption { padding: 10px 20px 0; border: 0; font-size: .82rem; }
 .story-byline { gap: 10px; }
 .story-byline .secondary { background: var(--wash); border: 0; }

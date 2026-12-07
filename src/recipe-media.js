@@ -83,10 +83,23 @@ export function bindVoiceRecorder(app, onClip, canStart) {
     const output = app.querySelector('[data-voice-status]');
     if (output) output.textContent = message;
   };
+  const updateButton = (active, seconds = 0) => {
+    const button = app.querySelector('[data-hold-voice]');
+    if (!button) return;
+    button.classList.toggle('is-recording', active);
+    if (active) {
+      const clock = `00:${String(Math.min(mediaLimits.voiceSeconds, seconds)).padStart(2, '0')}`;
+      button.textContent = `● 正在录音 ${clock} / 01:00（松手结束）`;
+    } else {
+      button.textContent = '🎙 按住录音';
+    }
+  };
   const stopTracks = stream => stream.getTracks().forEach(track => track.stop());
   function stop(discard = false) {
     if (!recording) return;
     recording.discard ||= discard;
+    clearInterval(recording.ticker);
+    updateButton(false);
     if (recording.recorder?.state === 'recording') recording.recorder.stop();
     else if (!recording.recorder) {
       recording = null;
@@ -111,6 +124,8 @@ export function bindVoiceRecorder(app, onClip, canStart) {
       recorder.addEventListener('error', () => { status('录音中断，可以尝试上传录音。'); stop(true); });
       recorder.addEventListener('stop', () => {
         clearTimeout(current.timer);
+        clearInterval(current.ticker);
+        updateButton(false);
         stopTracks(stream);
         if (recording !== current) return;
         recording = null;
@@ -121,12 +136,20 @@ export function bindVoiceRecorder(app, onClip, canStart) {
         }
       });
       recorder.start();
+      const startedAt = Date.now();
+      updateButton(true, 0);
+      current.ticker = setInterval(() => {
+        if (recording !== current) return;
+        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+        updateButton(true, elapsed);
+      }, 250);
       current.timer = setTimeout(() => stop(), mediaLimits.voiceSeconds * 1000);
       status('正在录音，松手结束。');
     } catch {
       if (current.stream) stopTracks(current.stream);
       if (recording !== current) return;
       recording = null;
+      updateButton(false);
       status('无法使用麦克风，请检查权限，或上传录音。');
     }
   }

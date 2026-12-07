@@ -8,14 +8,23 @@ import { bindVoiceRecorder, mediaEditor, mediaPayload, mediaView, prepareClip } 
 import { showRecipeShare } from './recipe-share.js';
 import { cookingText, extractPastedRecipe, parseCooking } from './cooking.js';
 import { cookbookEntries, cookbookForm, cookbookRows, cookingEditor, cookingView, downloadBook, familyCollaboration,
-  menuView, printableBook, recipeOrigin, recipeSharing, recreationForm, recreationList, recordSources } from './kitchen.js';
+  foodIllustration, ingredientChecklist, menuView, printableBook, recipeOrigin, recipeSharing, recreationForm, recreationList, recordSources } from './kitchen.js';
+import { createCookTimer, showLightbox, showToast } from './interactions.js';
 
 const app = document.querySelector('#app');
 const preview = new URLSearchParams(location.search).get('design');
 const design = ['notebook', 'regions'].includes(preview) ? preview : 'table';
 document.documentElement.dataset.design = design;
-document.querySelector('meta[name="theme-color"]').content = '#F9F4F0';
+document.querySelector('meta[name="theme-color"]').content = '#FFF4E6';
 const key = 'moms-flavor-v02';
+const draftStorageKey = 'moms-flavor-draft-v02';
+const draftTextKeys = ['name', 'author', 'city', 'tag', 'cuisine', 'note', 'method', 'story', 'sourceUrl', 'ingredientsText', 'stepsText', 'publicDescription'];
+const checkedIngredients = new Map();
+const prepSet = id => {
+  if (!checkedIngredients.has(id)) checkedIngredients.set(id, new Set());
+  return checkedIngredients.get(id);
+};
+const cookTimer = createCookTimer(() => showToast('厨房计时到点啦，记得看看锅里！', 'notice'));
 const cities = ['重庆', '深圳', '宜昌', '武汉', '其他'];
 const tags = ['全部', '家常菜', '面食', '小吃', '汤羹'];
 const scopes = { private: '仅自己', family: '家庭可见', public: '公开分享' };
@@ -64,7 +73,36 @@ const selectedFamily = () => families.find(family => family.id === s.familyId) ?
 const toggle = (values, value) => values.includes(value) ? values.filter(item => item !== value) : [...values, value];
 const authorKey = recipe => recipe.authorKey ?? recipe.author;
 const authorName = key => publicRecipes.find(recipe => authorKey(recipe) === key)?.author ?? '作者';
-const status = () => `${s.error ? `<p class="error" role="alert">${esc(s.error)}</p>` : ''}${s.message ? `<p class="notice" role="status">${esc(s.message)}</p>` : ''}`;
+const status = () => '';
+
+function saveDraftTemp() {
+  try {
+    const payload = {};
+    let hasContent = false;
+    for (const field of draftTextKeys) {
+      payload[field] = s.draft[field];
+      if (!['author', 'city', 'tag', 'method'].includes(field) && String(s.draft[field] ?? '').trim()) hasContent = true;
+    }
+    if (hasContent) sessionStorage.setItem(draftStorageKey, JSON.stringify(payload));
+    else sessionStorage.removeItem(draftStorageKey);
+  } catch {}
+}
+
+function restoreDraftTemp() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(draftStorageKey) || 'null');
+    if (!saved || typeof saved !== 'object') return;
+    for (const field of draftTextKeys) {
+      if (typeof saved[field] === 'string') s.draft[field] = saved[field];
+    }
+  } catch {}
+}
+
+function clearDraftTemp() {
+  try { sessionStorage.removeItem(draftStorageKey); } catch {}
+}
+
+restoreDraftTemp();
 
 function row(recipe) {
   const label = states[recipe.publicationState] ?? (recipe.visibility === 'public' ? recipe.city : scopes[recipe.visibility]);
@@ -92,7 +130,10 @@ function cards(list) {
 
 function spotlight(recipe) {
   const title = design === 'table' && recipe.id === 'cq1' ? recipe.name.replace('重庆小面', '\n重庆小面') : recipe.name;
-  return `<button class="feature" data-action="detail" data-value="${esc(recipe.id)}">
+  const badge = design === 'table'
+    ? '<div class="clay-orbs" aria-hidden="true"><span class="clay-pill-tag">今日家常精选</span><span class="clay-orb clay-orb-yellow"></span><span class="clay-orb clay-orb-pink"></span></div>'
+    : '';
+  return `${badge}<button class="feature" data-action="detail" data-value="${esc(recipe.id)}">
     ${food(recipe, 'feature-photo', true)}<span class="feature-copy">
     <span class="feature-place">${esc(recipe.city)} <span>${esc(recipe.tag)}</span></span>
     <strong>${esc(title)}</strong><span class="feature-link">${hasStory(recipe) ? '读这道菜的故事' : '查看菜谱'}</span></span></button>`;
@@ -129,12 +170,15 @@ function discover() {
     : `<div class="tabs" aria-label="全国频道">${['推荐', '关注', '最新'].map(tab =>
       btn(tab, 'tab', tab, s.tab === tab ? 'active' : '', { pressed: s.tab === tab })).join('')}</div>`;
   const search = `<label class="search">${icon('search')}
-    <input type="search" aria-label="搜索公开菜谱" data-field="query" placeholder="搜索菜名、城市、作者" value="${esc(s.query)}"></label>`;
+    <input type="search" aria-label="搜索公开菜谱" data-field="query" placeholder="搜索菜名、城市、作者" value="${esc(s.query)}">
+    ${s.query ? '<button type="button" class="search-clear" data-action="clearQuery" aria-label="清空搜索">×</button>' : ''}</label>`;
   const controls = regional ? search + navigation : `<div class="editorial-controls">${navigation}${search}</div>`;
+  const hasFilter = Boolean(s.query.trim() || s.tag !== '全部' || (regional && s.cuisine));
+  const filterSummary = hasFilter ? `<div class="filter-summary"><span>找到 ${list.length} 道菜谱</span>${btn('清除筛选', 'reset', '', 'text-button')}</div>` : '';
   const topics = regional && !s.query ? `<div class="row between"><h2>${esc(region)}的菜谱</h2>
     ${btn('地域专题', 'openBooks', region, 'secondary')}</div>` : '';
-  const collection = `<section class="collection">${topics}${filters}${timeline.length || !featured ? cards(timeline) : ''}</section>`;
-  return header(regional ? '地方味道' : '妈妈的味道', regional ? '' : 'Mom’s Flavor',
+  const collection = `<section class="collection">${topics}${filters}${filterSummary}${timeline.length || !featured ? cards(timeline) : ''}</section>`;
+  return header(regional ? '地方味道' : '妈妈的味道', regional ? '' : "Mom's Flavor",
     user ? btn(user.username, 'nav', 'me', 'account-button') : btn('登录', 'account', '', 'account-button'), false, !regional)
     + content(status() + (design === 'notebook' ? controls + hero : hero + controls) + collection
       + (list.some(r => r.demo) ? '<p class="feed-disclosure">部分菜谱及故事为示例，示例配图由 AI 生成。</p>' : ''), 'discovery');
@@ -155,21 +199,39 @@ function detail() {
   const recipe = get(s.detail);
   if (!recipe) return header('菜谱暂不可见', '', '', true) + content(empty('无法打开菜谱', '公开内容可能已撤回。'));
   const pub = publicRecipes.some(item => item.id === recipe.id);
+  const checked = prepSet(recipe.id);
   if (s.step >= 0) {
     const confirmed = recipe.cooking?.steps?.length ? recipe.cooking.steps : recipe.organization?.steps.map(entry => entry.evidence) ?? [];
     const steps = confirmed.length ? confirmed : ['准备食材', '核对自己的烹饪记录', '调味与装盘'];
     const complete = s.step === steps.length;
+    const stepVideo = !complete && (recipe.media ?? []).find(clip => clip.kind === 'step' && clip.step === s.step + 1);
+    const stepPicture = !complete && recipe.demo && Number.isInteger(recipe.cooking?.stepPictures?.[s.step])
+      ? foodIllustration(recipe.cooking.stepPictures[s.step], `第 ${s.step + 1} 步示意图`, 'step') : '';
+    const visual = stepVideo
+      ? `<div class="cook-step-visual"><video src="${esc(stepVideo.url)}" controls playsinline preload="metadata"></video></div>`
+      : stepPicture ? `<div class="cook-step-visual">${stepPicture}</div>` : '';
+    const dots = `<div class="cook-step-dots" aria-label="步骤导航">${steps.map((_, idx) => {
+      const cls = idx === s.step ? 'is-current' : idx < s.step ? 'is-done' : '';
+      return `<button type="button" class="cook-step-dot ${cls}" data-action="gotoStep" data-value="${idx}"${idx === s.step ? ' aria-current="step"' : ''}>${idx < s.step ? '✓' : idx + 1}</button>`;
+    }).join('')}</div>`;
+    const ingredients = recipe.cooking?.ingredients ?? [];
+    const ingDrawer = !complete && ingredients.length
+      ? `<details class="record-section-card cook-ingredients-drawer"><summary><span class="summary-meta"><span>食材速查</span><span class="prep-badge">已备 ${checked.size}/${ingredients.length}</span></span></summary>
+        <div class="record-section-body">${ingredientChecklist(ingredients, checked, false, true)}</div></details>` : '';
     return header(complete ? '记录复刻结果' : '跟着做', recipe.name, btn('退出', 'leaveCook', '', 'secondary'))
       + content(`<progress max="${steps.length}" value="${Math.min(s.step + 1, steps.length)}" aria-label="复刻进度"></progress>
-        <div class="panel steps"><h2>${complete ? '这道菜做得怎么样？' : `第 ${s.step + 1} / ${steps.length} 步`}</h2>
-        ${complete ? '' : `<p>${esc(steps[s.step])}</p>${confirmed.length ? '' : '<small>示例陪做流程，请参考自己的菜谱。</small>'}`}</div>`
+        ${dots}
+        <div class="panel steps cook-card"><h2>${complete ? '这道菜做得怎么样？' : `第 ${s.step + 1} / ${steps.length} 步`}</h2>
+        ${complete ? '<p>选一个结果记录下来，方便下次越做越顺手。</p>' : `${visual}<p class="cook-step-text">${esc(steps[s.step])}</p>${confirmed.length ? '' : '<small>示例陪做流程，请参考自己的菜谱。</small>'}`}</div>`
         + (complete ? `<div class="row">${['成功复刻', '味道接近', '需要改进'].map(result => btn(result, 'feedback', result, 'secondary')).join('')}</div>`
-          : `<div class="row between">${btn('上一步', 'prev', '', 'secondary')}${btn(s.step === steps.length - 1 ? '完成' : '下一步', 'next', String(steps.length), 'primary')}</div>`));
+          : `${cookTimer.render()}${ingDrawer}<div class="cook-nav-row">${btn('上一步', 'prev', '', 'secondary')}${btn(s.step === steps.length - 1 ? '完成做菜' : '下一步', 'next', String(steps.length), 'primary')}</div>`));
   }
   const saved = activity().saved.includes(recipe.id);
+  const liked = activity().liked.includes(recipe.id);
+  const likeCount = recipe.likes + (!user && liked ? 1 : 0);
   const follows = activity().followed.includes(authorKey(recipe));
   const author = pub ? btn(recipe.author, 'author', authorKey(recipe), 'text-button') : `<strong>${esc(recipe.author)}</strong>`;
-  const clarify = cookingView(recipe) || organization(recipe) || note(pub ? '这份公开菜谱尚无食材和步骤。' : '目前没有结构化食材及步骤，可参考原始记录。');
+  const clarify = cookingView(recipe, checked) || organization(recipe) || note(pub ? '这份公开菜谱尚无食材和步骤。' : '目前没有结构化食材及步骤，可参考原始记录。');
   const family = families.find(item => item.id === recipe.familyId);
   const versionList = [...privateRecipes, ...publicRecipes].filter(item => item.versionOf === recipe.id);
   const byline = `<div class="row between story-byline"><div class="row">${avatar(recipe.author)}${author}</div>
@@ -177,14 +239,18 @@ function detail() {
       : `<span class="pill">${esc(scopes[recipe.visibility])}</span>`}</div>`;
   const article = hasStory(recipe) ? storyArticle(recipe, byline, photoIds.has(recipe.id) ? food(recipe, 'hero') : '')
     : food(recipe, 'hero') + `<div class="detail-heading"><h2>${esc(recipe.name)}</h2>${byline}</div>`;
+  const stickyBar = `<div class="detail-sticky-bar" role="region" aria-label="菜谱快捷操作">
+    ${pub ? btn(`${liked ? '♥' : '♡'} ${likeCount || '赞'}`, 'like', recipe.id, `sticky-icon-btn reaction ${liked ? 'liked is-active' : ''}`, { name: `${liked ? '取消点赞' : '点赞'} ${recipe.name}`, pressed: liked }) : ''}
+    ${pub ? btn(saved ? '★ 已藏' : '☆ 收藏', 'bookmark', recipe.id, `sticky-icon-btn${saved ? ' is-active' : ''}`, { name: saved ? '取消收藏' : '收藏菜谱', pressed: saved }) : ''}
+    ${btn('分享', 'shareRecipe', recipe.id, 'sticky-icon-btn', { name: `分享菜谱 ${recipe.name}` })}
+    ${btn('跟着做', 'cook', '', 'primary sticky-cook-btn')}</div>`;
   return header(hasStory(recipe) ? '菜谱故事' : pub ? '菜谱详情' : '私有菜谱', [recipe.city, recipe.tag, recipe.cuisine].filter(Boolean).join(' · '), '', true) + content(
     status() + article + mediaView(recipe.media, 'voice') + recipeOrigin(recipe) + recipeSharing(recipe, families)
     + (recipe.publicationState ? `<div class="panel"><h3>公开状态 · ${states[recipe.publicationState]}</h3>
       ${['pending', 'approved'].includes(recipe.publicationState) ? btn('撤回公开投稿', 'withdraw', recipe.publicationId, 'secondary') : ''}</div>` : '')
-    + (pub ? `<div class="row between">${likeButton(recipe)}${btn(saved ? '★ 已收藏' : '☆ 收藏', 'bookmark', recipe.id, 'secondary', { pressed: saved })}</div>` : '')
     + `<section class="recipe-method"><h3>这道菜怎么做</h3>
       ${recipe.desc ? `<p class="recipe-description">${esc(recipe.desc)}</p>` : ''}
-      ${clarify}${mediaView(recipe.media, 'videos')}${btn('跟着做这道菜', 'cook', '', 'primary full')}</section>`
+      ${clarify}${mediaView(recipe.media, 'videos')}</section>`
     + `<section class="panel"><h3>家人和厨友的复刻</h3><div class="row">
       ${btn('我也做了', 'recreation', '', 'secondary')}${btn('另存我的版本', 'derive', '', 'secondary')}</div>
       ${recreationList(recipeRecreations)}${versionList.length ? `<h3>相关版本</h3>${versionList.map(row).join('')}` : ''}</section>`
@@ -195,7 +261,7 @@ function detail() {
       ${pub ? `${comments.length ? comments.map(comment => `<p class="comment">${esc(comment.text)}</p>`).join('') : '<p>还没有社区留言。</p>'}
         <form data-form="comment"><label class="field">分享做菜心得<input name="comment" required maxlength="400"></label>
         <button class="secondary">发送评论</button></form>` : ''}</section>` : '')
-    + `<footer class="recipe-footer">${btn('分享菜谱', 'shareRecipe', recipe.id, 'secondary full', { name: `分享菜谱 ${recipe.name}` })}</footer>`);
+    + stickyBar);
 }
 
 function record() {
@@ -207,17 +273,35 @@ function record() {
     + '<div class="panel steps" role="status"><progress aria-label="整理进度"></progress><p>正在从原话提取食材和步骤。整理完成后请逐项核对。</p></div>');
   let html;
   if (s.phase === 0) {
-    html = `<div class="panel record-panel"><fieldset><legend>记录方式</legend><div class="grid">${['录音', '拍摄视频', '导入素材', '手动记录'].map(method =>
+    const mediaFocused = ['录音', '拍摄视频'].includes(draft.method);
+    const importFocused = draft.method === '导入素材';
+    const voiceCount = draft.mediaUploads.filter(clip => clip.kind === 'voice').length;
+    const videoCount = draft.mediaUploads.length - voiceCount;
+    const mediaBadge = [voiceCount ? `${voiceCount} 条语音` : '', videoCount ? `${videoCount} 段视频` : ''].filter(Boolean).join(' · ');
+    const storyBadge = [draft.story.trim() ? '已写故事' : '', draft.photoUploads.length ? `${draft.photoUploads.length} 张照片` : ''].filter(Boolean).join(' · ');
+    const hasDraftContent = Boolean(draft.name.trim() || draft.note.trim() || draft.story.trim() || draft.ingredientsText.trim() || draft.stepsText.trim() || draft.photoUploads.length || draft.mediaUploads.length || draft.manuscript);
+    const mediaCard = `<details class="record-section-card${mediaFocused ? ' is-highlighted' : ''}"${mediaFocused || draft.mediaUploads.length ? ' open' : ''}>
+      <summary><span class="summary-meta"><span>语音和厨房视频</span>${mediaBadge ? `<span class="summary-badge">${esc(mediaBadge)}</span>` : ''}</span></summary>
+      <div class="record-section-body">${mediaEditor(draft.mediaUploads)}</div></details>`;
+    const storyCard = `<details class="record-section-card"${draft.story.trim() || draft.photoUploads.length ? ' open' : ''}>
+      <summary><span class="summary-meta"><span>这道菜的故事与照片</span>${storyBadge ? `<span class="summary-badge">${esc(storyBadge)}</span>` : ''}</span></summary>
+      <div class="record-section-body">${storyFields(draft)}</div></details>`;
+    const importBlock = recordSources(draft, manuscriptAiEnabled && user, importFocused);
+    const optionalCards = mediaFocused
+      ? `${mediaCard}${cookingEditor(draft)}${storyCard}${importBlock}`
+      : importFocused
+        ? `${importBlock}${cookingEditor(draft)}${storyCard}${mediaCard}`
+        : `${cookingEditor(draft)}${storyCard}${mediaCard}${importBlock}`;
+    html = `${hasDraftContent ? `<div class="record-draft-bar"><span>草稿内容已自动暂存</span>${btn('清空重写', 'clearDraft', '', 'text-button')}</div>` : ''}
+      <div class="panel record-panel"><fieldset><legend>记录方式</legend><div class="grid">${['手动记录', '录音', '拍摄视频', '导入素材'].map(method =>
       btn(method, 'method', method, `option ${draft.method === method ? 'active' : ''}`, { pressed: draft.method === method })).join('')}</div></fieldset>
-      ${draft.method === '导入素材' ? note('可以导入菜谱文字、手稿、照片或已有影音。') : ''}
-      <div class="identity-fields">${input('draft.name', draft.name, '菜谱名称', '例如：妈妈的重庆小面')}
+      <div class="identity-fields">${input('draft.name', draft.name, '菜谱名称', '如：妈妈的小面')}
       ${input('draft.author', draft.author, '原作者')}</div>
-      <label class="field">原话和做法<textarea data-field="draft.note" maxlength="5000" placeholder="食材、用量、火候，或长辈的原话">${esc(draft.note)}</textarea></label>
-      ${recordSources(draft, manuscriptAiEnabled && user)}${cookingEditor(draft)}
-      ${storyFields(draft)}${mediaEditor(draft.mediaUploads)}
+      <label class="field">原话和做法<textarea data-field="draft.note" maxlength="5000" placeholder="记下食材、用量、火候，或长辈的原话">${esc(draft.note)}</textarea></label>
+      ${optionalCards}
       ${user && aiEnabled ? check('draft.aiConsent', draft.aiConsent, '同意将这段文字发送给 AI 服务整理')
     + btn(s.busy === 'ai' ? '正在整理…' : 'AI 整理菜谱', 'ai', '', 'primary full', { disabled: Boolean(s.busy) }) : ''}
-      ${btn('手动校对', 'review', '', user && aiEnabled ? 'secondary full' : 'primary full', { disabled: Boolean(s.busy) })}</div>`;
+      ${btn('下一步 · 核对菜谱', 'review', '', user && aiEnabled ? 'secondary full' : 'primary full', { disabled: Boolean(s.busy) })}</div>`;
   } else if (s.phase === 1) {
     html = `<h2>${esc(draft.name)}</h2><div class="panel"><h3>原始资料</h3><p class="recipe-description">${esc(draft.note || '暂无原话')}</p></div>
       ${draft.manuscript ? `<details class="panel kitchen-source"><summary>对照原始手稿</summary><img class="manuscript-preview"
@@ -275,17 +359,34 @@ function family() {
   const current = selectedFamily();
   const currentRecipes = current ? privateRecipes.filter(recipe => recipe.familyId === current.id) : [];
   const pending = checks.filter(item => item.assignedToMe && !item.answer && currentRecipes.some(recipe => recipe.id === item.recipeId));
-  const actions = `<div class="family-actions"><form class="panel" data-form="family"><h3>创建家庭</h3>
-    <label class="field">家庭名称<input name="name" required maxlength="60"></label><button class="secondary">创建</button></form>
+  const formsHtml = `<form data-form="family"><h3>创建新家庭</h3>
+    <label class="field">家庭名称<input name="name" required maxlength="60" placeholder="例如：外婆家的厨房"></label><button class="secondary">创建</button></form>
+    <form data-form="join"><h3>用邀请码加入</h3><label class="field">邀请码<input name="code" required maxlength="100" placeholder="粘贴家人发来的邀请码"></label>
+    <button class="secondary">加入</button></form>`;
+  const actions = current
+    ? `<details class="record-section-card"><summary><span class="summary-meta"><span>创建或加入其他家庭</span></span></summary><div class="family-manage-grid">${formsHtml}</div></details>`
+    : `<div class="family-actions"><form class="panel" data-form="family"><h3>创建家庭</h3>
+    <label class="field">家庭名称<input name="name" required maxlength="60" placeholder="例如：外婆家的厨房"></label><button class="secondary">创建</button></form>
     <form class="panel" data-form="join"><h3>加入家庭</h3><label class="field">邀请码<input name="code" required maxlength="100"></label>
     <button class="secondary">加入</button></form></div>`;
   return header('我的家', '家庭私有空间') + content(status() + (current ? `<div class="panel family-banner">
       <h2>${esc(current.name)}</h2>${families.length > 1 ? select('familyId', current.id, families.map(f => [f.id, f.name]), '切换家庭') : ''}
       <div class="row">${current.members.map(member => avatar(member.username)).join('')}<span>${current.members.length} 位成员</span></div>
       ${btn('查看家庭成员', 'members', '', 'secondary')}</div>${btn('＋ 记录家庭菜谱', 'familyRecord', current.id, 'primary full')}
-      <div class="family-actions">${btn('今晚想吃与菜单', 'openMenu', '', 'secondary')}${btn('家庭菜谱册', 'openBooks', 'family', 'secondary')}</div>
+      <div class="family-actions">
+        <button type="button" class="clay-tile-pink" data-action="openMenu" data-value="">
+          <span class="clay-tile-icon" aria-hidden="true">🍲</span>
+          <span>今晚想吃与菜单</span>
+          <span class="clay-tile-sub">点菜排餐 · 采购清单</span>
+        </button>
+        <button type="button" class="clay-tile-blue" data-action="openBooks" data-value="family">
+          <span class="clay-tile-icon" aria-hidden="true">📖</span>
+          <span>家庭菜谱册</span>
+          <span class="clay-tile-sub">共同收录 · 导出成册</span>
+        </button>
+      </div>
       ${pending.length ? `<section class="panel"><h3>待我校对</h3>${pending.map(item => btn(item.question, 'detail', item.recipeId, 'text-button')).join('')}</section>` : ''}
-      <h2>家庭菜谱库</h2>${currentRecipes.map(row).join('') || '<p>这个家庭还没有菜谱。</p>'}` : '')
+      <h2>家庭菜谱库</h2>${currentRecipes.map(row).join('') || empty('还没有家庭菜谱', '点击上方「记录家庭菜谱」，把家里的第一道拿手菜收进来。')}` : '')
     + actions);
 }
 
@@ -330,8 +431,8 @@ function profile() {
        <div class="profile-stats"><span><strong>${own.filter(r => r.publicationState === 'approved').length}</strong>公开</span>
        <span><strong>${saves.length}</strong>收藏</span><span><strong>${state.followed.length}</strong>关注</span></div></div>
        <div class="chips">${tabs.map(tab => btn(tab, 'profile', tab, `chip ${s.profile === tab ? 'active' : ''}`, { pressed: s.profile === tab })).join('')}</div>`
-      + section + (user ? btn('我的菜谱册', 'openBooks', 'private', 'secondary') : '')
-      + (user && reviewEnabled ? btn('内容审核', 'reviewPage', '', 'secondary') : '')
+      + section + (user ? `<div class="profile-quick-actions">${btn('我的菜谱册', 'openBooks', 'private', 'secondary')}
+        ${reviewEnabled ? btn('内容审核', 'reviewPage', '', 'secondary') : ''}</div>` : '')
       + (!user && local.posted.length ? note('旧版原型记录仍可在当前浏览器查看。') : ''));
 }
 
@@ -432,6 +533,16 @@ function reportPage() {
     <button class="primary">提交举报</button></form>`);
 }
 
+function flushNotifications() {
+  if (s.error) {
+    showToast(s.error, 'error');
+    s.error = '';
+  } else if (s.message) {
+    showToast(s.message, 'notice');
+    s.message = '';
+  }
+}
+
 function render() {
   cancelVoiceRecording();
   const screens = { discover, local: discover, record, family, me: profile };
@@ -442,6 +553,8 @@ function render() {
   const scrollTop = app.firstElementChild?.scrollTop ?? 0;
   app.innerHTML = `<div class="screen screen-${section}">${main}</div>${bottomNav(s.nav)}`;
   app.firstElementChild.scrollTop = scrollTop;
+  if (s.detail && s.step >= 0) cookTimer.sync();
+  flushNotifications();
 }
 
 async function refresh() {
@@ -506,6 +619,7 @@ function validateDraft() {
 function resetDraft(next = blank()) {
   for (const clip of s.draft.mediaUploads) URL.revokeObjectURL(clip.url);
   s.draft = next;
+  clearDraftTemp();
 }
 
 function openAccount() {
@@ -535,17 +649,25 @@ async function openDetail(id) {
   if (['author', 'menu', 'books', 'book'].includes(s.page)) s.page = '';
   s.detail = id;
   s.step = -1;
+  cookTimer.reset();
 }
 
 async function react(kind, value) {
   const field = { like: 'liked', save: 'saved', follow: 'followed', block: 'blocked' }[kind];
+  const turningOn = !activity()[field].includes(value);
   if (user) {
-    interactions = await api('interactions', { kind, target: value, active: !interactions[field].includes(value) });
+    interactions = await api('interactions', { kind, target: value, active: turningOn });
     publicRecipes = await api('feed');
   } else {
     local[field] = toggle(local[field], value);
     save();
   }
+  const hints = {
+    save: turningOn ? '已加入我的收藏' : '已取消收藏',
+    follow: turningOn ? '已关注作者' : '已取消关注',
+    block: turningOn ? '已屏蔽该作者' : '已取消屏蔽'
+  };
+  if (hints[kind]) s.message = hints[kind];
 }
 
 async function saveDraft() {
@@ -624,11 +746,13 @@ function back() {
   } else {
     s.detail = null;
     s.step = -1;
+    cookTimer.reset();
   }
 }
 
 function navigate(value) {
   back();
+  cookTimer.reset();
   s.page = '';
   s.nav = value;
   s.detail = null;
@@ -701,7 +825,7 @@ const actions = {
   tab: value => { s.tab = value; },
   mode: value => { s.mode = value; s.query = ''; s.tag = '全部'; s.cuisine = ''; },
   reset: () => { s.query = ''; s.tag = '全部'; s.tab = '推荐'; s.cuisine = ''; },
-  method: value => { s.draft.method = value; },
+  method: value => { s.draft.method = value; saveDraftTemp(); },
   removeManuscript: () => { s.draft.manuscript = ''; s.draft.manuscriptConsent = false; s.draft.confirmed = false; },
   scanManuscript: async () => {
     const draft = s.draft;
@@ -850,10 +974,25 @@ const actions = {
     s.draft.visibility = 'family';
     s.draft.familyId = value;
   },
-  cook: () => { s.step = 0; },
-  leaveCook: () => { s.step = -1; },
-  prev: () => { s.step = Math.max(-1, s.step - 1); },
+  cook: () => { s.step = 0; cookTimer.reset(); },
+  leaveCook: () => { s.step = -1; cookTimer.reset(); },
+  prev: () => { s.step = Math.max(-1, s.step - 1); if (s.step < 0) cookTimer.reset(); },
   next: value => { s.step = Math.min(Number(value), s.step + 1); },
+  gotoStep: value => { s.step = Math.max(0, Number(value)); },
+  toggleIngredient: value => {
+    if (!s.detail) return;
+    const set = prepSet(s.detail);
+    const idx = Number(value);
+    if (set.has(idx)) set.delete(idx);
+    else set.add(idx);
+  },
+  clearQuery: () => { s.query = ''; },
+  clearDraft: () => {
+    if (!window.confirm('清空当前尚未保存的记录草稿吗？')) return;
+    s.phase = 0;
+    resetDraft();
+    s.message = '已清空草稿。';
+  },
   feedback: value => {
     if (user) return openRecreation(value);
     local.feedback.unshift({ id: s.detail, result: value });
@@ -908,19 +1047,25 @@ async function act(action, value) {
   s.error = '';
   s.message = '';
   s.busy = action;
+  let hadError = false;
   if (action === 'ai' || action === 'publish') render();
   try {
     await actions[action](value);
   } catch (error) {
+    hadError = true;
     showError(error);
   } finally {
     s.busy = '';
     render();
   }
-  if (!s.error && headingActions.has(action)) focusHeading();
-  else if (!s.error && action === 'method' && ['录音', '拍摄视频'].includes(value)) {
+  if (!hadError && action === 'clearQuery') {
+    app.querySelector('[data-field="query"]')?.focus({ preventScroll: true });
+    return;
+  }
+  if (!hadError && headingActions.has(action)) focusHeading();
+  else if (!hadError && action === 'method' && ['录音', '拍摄视频'].includes(value)) {
     const target = app.querySelector(value === '录音' ? '[data-hold-voice], [data-field="voiceFile"]' : '[data-field="videoFile"]');
-    target?.scrollIntoView({ block: 'center' });
+    target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     target?.focus({ preventScroll: true });
   }
   else app.querySelectorAll('[data-action]').forEach(button => {
@@ -929,6 +1074,33 @@ async function act(action, value) {
 }
 
 app.addEventListener('click', event => {
+  const lightboxImg = event.target.closest('[data-lightbox]');
+  if (lightboxImg) {
+    showLightbox(lightboxImg.dataset.lightbox, lightboxImg.dataset.lightboxCaption || lightboxImg.alt || '');
+    return;
+  }
+  const timerPreset = event.target.closest('[data-timer-preset]');
+  if (timerPreset) {
+    cookTimer.start(Number(timerPreset.dataset.timerPreset));
+    showToast(`已开始 ${Math.round(Number(timerPreset.dataset.timerPreset) / 60)} 分钟倒计时`, 'notice');
+    return;
+  }
+  const timerBtn = event.target.closest('[data-timer-action]');
+  if (timerBtn) {
+    const actType = timerBtn.dataset.timerAction;
+    if (actType === 'toggle') cookTimer.toggle();
+    else if (actType === 'reset') cookTimer.reset();
+    else if (actType === 'custom') {
+      const minutes = Number(app.querySelector('[data-timer-custom]')?.value);
+      if (Number.isFinite(minutes) && minutes >= 1 && minutes <= 120) {
+        cookTimer.start(minutes * 60);
+        showToast(`已开始 ${minutes} 分钟倒计时`, 'notice');
+      } else {
+        showToast('请输入 1 到 120 之间的分钟数', 'error');
+      }
+    }
+    return;
+  }
   const button = event.target.closest('[data-action]');
   if (button?.dataset.action === 'shareRecipe') {
     const id = button.dataset.value;
@@ -983,6 +1155,7 @@ function editClip(element) {
 
 function editDraft(element, field) {
   s.draft[field.slice(6)] = element.type === 'checkbox' ? element.checked : element.value;
+  saveDraftTemp();
   if (field === 'draft.note') {
     s.draft.organization = null;
     s.draft.confirmed = false;
@@ -1160,23 +1333,22 @@ app.addEventListener('submit', async event => {
   s.message = '';
   s.busy = name;
   let rerender = true;
+  let hadError = false;
   try {
     const fields = new FormData(form);
     const data = Object.fromEntries(fields);
     if (name === 'cookbook') data.recipeIds = fields.getAll('recipeIds');
     await forms[name](data, event.submitter?.value);
   } catch (error) {
+    hadError = true;
     showError(error);
     rerender = error.status === 401 && name !== 'account';
-    if (!rerender) {
-      app.querySelector('.content > .error')?.remove();
-      app.querySelector('.content')?.insertAdjacentHTML('afterbegin', status());
-    }
+    if (!rerender) flushNotifications();
   } finally {
     s.busy = '';
     if (rerender) render();
   }
-  if (name === 'account' && !s.error) focusHeading();
+  if (name === 'account' && !hadError) focusHeading();
 });
 
 render();

@@ -15,7 +15,7 @@
   body {
     min-height: 100dvh;
     overflow: hidden;
-    background: radial-gradient(ellipse at center, #d6dce0, #e8ecef);
+    background: radial-gradient(ellipse at center, #fff7ec, #f5e2cb);
   }
 
   .phone-frame {
@@ -67,7 +67,10 @@
     height: var(--phone-height);
     overflow: hidden;
     border-radius: 52px;
-    background: radial-gradient(ellipse 520px 360px at 0 0, #ffe7db85, transparent), var(--cream);
+    background:
+      radial-gradient(circle 220px at 94% 2%, rgba(255, 209, 102, 0.28), transparent 72%),
+      radial-gradient(circle 190px at 4% 12%, rgba(255, 143, 171, 0.18), transparent 72%),
+      var(--cream);
     box-shadow: 0 0 0 1px #ffffff15;
   }
 

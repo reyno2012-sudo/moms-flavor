@@ -6,33 +6,37 @@ const scopeNames = { private: '仅自己', family: '家庭可见', public: '公�
 const results = ['成功复刻', '味道接近', '需要改进'];
 const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
 
-export function recordSources(draft, manuscriptEnabled) {
-  return `<details class="panel kitchen-source"${draft.manuscript || draft.sourceUrl || draft.versionOf ? ' open' : ''}>
-    <summary>手稿与菜谱来源</summary>
-    ${draft.versionName ? `<p>由《${esc(draft.versionName)}》另存为新版本</p>` : ''}
+export function recordSources(draft, manuscriptEnabled, highlighted = false) {
+  const badges = [draft.manuscript ? '已选手稿' : '', draft.sourceUrl.trim() ? '已填链接' : '', draft.versionOf ? '衍生版本' : ''].filter(Boolean).join(' · ');
+  return `<details class="record-section-card${highlighted ? ' is-highlighted' : ''}"${highlighted || draft.manuscript || draft.sourceUrl || draft.versionOf ? ' open' : ''}>
+    <summary><span class="summary-meta"><span>手稿与菜谱来源</span>${badges ? `<span class="summary-badge">${esc(badges)}</span>` : ''}</span></summary>
+    <div class="record-section-body">${draft.versionName ? `<p>由《${esc(draft.versionName)}》另存为新版本</p>` : ''}
     <label class="field">手稿照片<input data-field="manuscript" type="file" accept="image/jpeg,image/png,image/webp"></label>
     ${draft.manuscript ? `<img class="manuscript-preview" src="data:image/jpeg;base64,${esc(draft.manuscript)}" alt="已选手稿">
       ${btn('移除手稿', 'removeManuscript', '', 'secondary')}
       ${manuscriptEnabled ? check('draft.manuscriptConsent', draft.manuscriptConsent, '同意发送此手稿进行文字识别')
       + btn('识别手稿文字', 'scanManuscript', '', 'secondary') : ''}` : ''}
     ${input('draft.sourceUrl', draft.sourceUrl, '来源链接（选填）', 'https://…')}
-    ${btn('从链接导入做法', 'importLink', '', 'secondary')}
+    ${btn('从链接导入做法', 'importLink', '', 'secondary')}</div>
   </details>`;
 }
 
 export function cookingEditor(draft) {
-  return `<details class="panel kitchen-source"${draft.ingredientsText || draft.stepsText ? ' open' : ''}>
-    <summary>整理食材和做法</summary>
-    ${btn('整理上方粘贴的文字', 'importText', '', 'secondary')}
+  const ingCount = draft.ingredientsText.trim() ? draft.ingredientsText.trim().split(/\r?\n/).filter(Boolean).length : 0;
+  const stepCount = draft.stepsText.trim() ? draft.stepsText.trim().split(/\r?\n/).filter(Boolean).length : 0;
+  const badge = [ingCount ? `${ingCount} 项食材` : '', stepCount ? `${stepCount} 步` : ''].filter(Boolean).join(' · ');
+  return `<details class="record-section-card"${draft.ingredientsText || draft.stepsText ? ' open' : ''}>
+    <summary><span class="summary-meta"><span>整理食材和做法</span>${badge ? `<span class="summary-badge">${esc(badge)}</span>` : ''}</span></summary>
+    <div class="record-section-body">${btn('整理上方粘贴的文字', 'importText', '', 'secondary')}
     <label class="field">食材，一行一项<textarea data-field="draft.ingredientsText" maxlength="4000"
       placeholder="番茄 | 300 | 克\n盐 | 适量">${esc(draft.ingredientsText)}</textarea>
       <small>用竖线分开食材、用量和单位。原话里的「适量」会保留。</small></label>
     <label class="field">做法，一行一步<textarea data-field="draft.stepsText" maxlength="6000"
-      placeholder="番茄切块。\n炒到闻见香味。">${esc(draft.stepsText)}</textarea></label>
+      placeholder="番茄切块。\n炒到闻见香味。">${esc(draft.stepsText)}</textarea></label></div>
   </details>`;
 }
 
-function foodIllustration(picture, label, kind) {
+export function foodIllustration(picture, label, kind) {
   if (!Number.isInteger(picture)) return '';
   const family = kind === 'step' && picture >= 16 && picture < 20;
   const extra = kind === 'step' && picture >= 20;
@@ -46,17 +50,45 @@ function foodIllustration(picture, label, kind) {
     style="background-image:url('/src/assets/${image}.jpg');background-size:${cols * 100}%;background-position:${x}% ${y}%"></span>`;
 }
 
-export function cookingView(recipe) {
+export function ingredientChecklist(ingredients = [], checkedSet = null, illustrated = false, compact = false) {
+  if (!ingredients.length) return '';
+  const checkedCount = checkedSet ? ingredients.filter((_, idx) => checkedSet.has(idx)).length : 0;
+  const badge = checkedSet ? `<span class="prep-badge">${checkedCount ? `已备 ${checkedCount}/${ingredients.length}` : '点选备料'}</span>` : '';
+  if (illustrated) {
+    return `<div class="section-heading-row"><h3>食材和用量</h3>${badge}</div><p class="illustration-caption">示例用量 · AI 示意图${checkedSet ? ' · 点击可勾选备齐' : ''}</p>
+      <ul class="ingredient-gallery">${ingredients.map((item, idx) => {
+        const done = Boolean(checkedSet?.has(idx));
+        const amount = [item.amount, item.unit].filter(Boolean).join(' ');
+        if (!checkedSet) return `<li>${foodIllustration(item.picture, item.name, 'ingredient')}<strong>${esc(item.name)}</strong><small>${esc(amount)}</small></li>`;
+        return `<li><button type="button" class="ingredient-check-btn${done ? ' is-checked' : ''}" data-action="toggleIngredient" data-value="${idx}" aria-pressed="${done}">
+          ${foodIllustration(item.picture, item.name, 'ingredient')}
+          <strong class="prep-mark">${done ? '✓ ' : ''}${esc(item.name)}</strong><small>${esc(amount)}</small></button></li>`;
+      }).join('')}</ul>`;
+  }
+  if (!checkedSet) {
+    return `<div class="panel"><h3>食材和用量</h3><ul class="kitchen-list">${ingredients.map(item =>
+      `<li>${esc(item.name)}${item.amount ? ` <strong>${esc([item.amount, item.unit].filter(Boolean).join(' '))}</strong>` : ''}</li>`).join('')}</ul></div>`;
+  }
+  const listHtml = `<ul class="ingredient-check-list">${ingredients.map((item, idx) => {
+      const done = checkedSet.has(idx);
+      const amount = [item.amount, item.unit].filter(Boolean).join(' ');
+      return `<li><button type="button" class="ingredient-check-row${done ? ' is-checked' : ''}" data-action="toggleIngredient" data-value="${idx}" aria-pressed="${done}">
+        <span class="check-dot" aria-hidden="true">${done ? '✓' : ''}</span>
+        <span class="ing-name">${esc(item.name)}</span>
+        ${amount ? `<strong>${esc(amount)}</strong>` : ''}</button></li>`;
+    }).join('')}</ul>`;
+  if (compact) return listHtml;
+  return `<div class="panel"><div class="section-heading-row"><h3>食材和用量</h3>${badge}</div>${listHtml}</div>`;
+}
+
+export function cookingView(recipe, checkedSet = null) {
   const { ingredients = [], steps = [], stepPictures = [] } = recipe.cooking ?? {};
   if (recipe.demo && stepPictures.length) return `<section class="illustrated-cooking">
-    <h3>食材和用量</h3><p class="illustration-caption">示例用量 · AI 示意图</p>
-    <ul class="ingredient-gallery">${ingredients.map(item => `<li>${foodIllustration(item.picture, item.name, 'ingredient')}
-      <strong>${esc(item.name)}</strong><small>${esc([item.amount, item.unit].filter(Boolean).join(' '))}</small></li>`).join('')}</ul>
+    ${ingredientChecklist(ingredients, checkedSet, true)}
     <h3>制作步骤</h3><p class="illustration-caption">按顺序操作 · AI 示意图</p>
     <ol class="step-gallery">${steps.map((step, index) => `<li>${foodIllustration(stepPictures[index], `第 ${index + 1} 步示意图`, 'step')}
       <div><strong>第 ${index + 1} 步</strong><p>${esc(step)}</p></div></li>`).join('')}</ol></section>`;
-  return `${ingredients.length ? `<div class="panel"><h3>食材和用量</h3><ul class="kitchen-list">${ingredients.map(item =>
-    `<li>${esc(item.name)}${item.amount ? ` <strong>${esc([item.amount, item.unit].filter(Boolean).join(' '))}</strong>` : ''}</li>`).join('')}</ul></div>` : ''}
+  return `${ingredientChecklist(ingredients, checkedSet, false)}
     ${steps.length ? `<div class="panel"><h3>做法</h3><ol class="kitchen-list">${steps.map(step => `<li>${esc(step)}</li>`).join('')}</ol></div>` : ''}`;
 }
 
@@ -94,7 +126,7 @@ export function recipeSharing(recipe, families) {
 export function recreationList(entries) {
   return entries.map(item => `<article class="panel recreation-entry">
     <div class="row between"><strong>${esc(item.result)}</strong><small>${esc(item.author)}${item.own ? ` · ${esc(statuses[item.state] && item.scope === 'public' ? statuses[item.state] : scopeNames[item.scope])}` : ''}</small></div>
-    ${item.photo ? `<img class="recreation-photo" src="${esc(item.photo)}" alt="复刻成品照" loading="lazy">` : ''}
+    ${item.photo ? `<img class="recreation-photo zoomable-photo" data-lightbox="${esc(item.photo)}" data-lightbox-caption="${esc(item.note || item.result)}" src="${esc(item.photo)}" alt="复刻成品照" loading="lazy">` : ''}
     ${item.note ? `<p class="recipe-description">${esc(item.note)}</p>` : ''}
     ${item.scope === 'public' && item.own && ['pending', 'approved'].includes(item.state) ? btn('撤回复刻分享', 'withdrawRecreation', item.id, 'secondary') : ''}</article>`).join('');
 }
@@ -117,8 +149,10 @@ export function menuView(data, recipes, start) {
   const entry = item => `<div class="kitchen-entry row between">${btn(item.name, 'detail', item.recipeId, 'text-button')}
     <small>${item.slot === 'wish' ? '' : `${esc(slotNames[item.slot])} · `}${esc(item.username)}</small>${item.removable ? btn('移除', 'removeMenu', item.id, 'secondary') : ''}</div>`;
   const options = recipes.map(recipe => option(recipe.id, recipe.name)).join('');
-  return `<label class="field">查看从哪天开始<input type="date" data-field="menuStart" value="${esc(start)}"></label>
-    <a class="menu-shopping-link" href="#family-shopping">查看采购清单</a>
+  const shoppingDone = data.shopping.filter(item => item.checked).length;
+  const shoppingLabel = data.shopping.length ? `采购清单 · ${shoppingDone}/${data.shopping.length}` : '采购清单';
+  return `<div class="menu-header-bar"><label class="field">查看从哪天开始<input type="date" data-field="menuStart" value="${esc(start)}"></label>
+    <a class="menu-shopping-chip" href="#family-shopping">${esc(shoppingLabel)}</a></div>
     <section class="panel"><h2>今晚想吃</h2>${wish.filter(item => item.day === start).map(item => `<div>${entry(item)}
       ${planned.some(plan => plan.recipeId === item.recipeId && plan.day === item.day && plan.slot === 'dinner') ? '<small>已排入晚餐</small>'
         : btn('排入晚餐', 'acceptWish', item.recipeId, 'secondary')}</div>`).join('') || '<p>家人还没点菜。</p>'}

@@ -9,9 +9,8 @@ export function hasStory(recipe) {
 export function storyArticle(recipe, metadata = '', fallbackCover = '') {
   const [cover, ...gallery] = recipe.photos ?? [];
   const paragraphs = (recipe.story ?? '').trim().split(/\n[\t ]*\n+/).filter(Boolean);
-  const title = recipe.demo && recipe.id === 'cq1' ? recipe.name.replace('重庆小面', '\n重庆小面') : recipe.name;
   return `<article class="story-article" aria-label="菜谱故事">
-    <header class="story-masthead"><h2>${esc(title)}</h2>${metadata}</header>
+    <header class="story-masthead"><h2>${esc(recipe.name)}</h2>${metadata}</header>
     ${cover ? storyFigure(cover, 0, 'story-cover') : fallbackCover}
     ${paragraphs.length ? `<div class="story-prose">${paragraphs.map(text => `<p>${esc(text)}</p>`).join('')}</div>` : ''}
     ${gallery.length ? `<div class="story-gallery">${gallery.map((photo, index) => storyFigure(photo, index + 1)).join('')}</div>` : ''}
@@ -20,8 +19,11 @@ export function storyArticle(recipe, metadata = '', fallbackCover = '') {
 }
 
 function storyFigure(photo, index, classes = '') {
-  return `<figure class="story-figure ${classes}"><img src="${esc(photo.url)}" alt="${esc(photo.caption || `故事照片 ${index + 1}`)}"
-    ${index ? 'loading="lazy"' : ''} decoding="async">${photo.caption ? `<figcaption>${esc(photo.caption)}</figcaption>` : ''}</figure>`;
+  const caption = photo.caption || '';
+  return `<figure class="story-figure ${classes}">
+    <img class="zoomable-photo" data-lightbox="${esc(photo.url)}" data-lightbox-caption="${esc(caption)}"
+      src="${esc(photo.url)}" alt="${esc(caption || `故事照片 ${index + 1}`)}"
+      ${index ? 'loading="lazy"' : ''} decoding="async">${index === 0 ? '<span class="zoom-hint" aria-hidden="true">查看原图</span>' : ''}${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}</figure>`;
 }
 
 export function draftStory(draft, isPublic = false) {
